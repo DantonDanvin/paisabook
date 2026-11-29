@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Band, Button, Chip, ColorPicker, ConfirmButton, Field, Header, IconButton, Screen } from '@/components/ui';
 import { put, remove, useProfileData, uuid } from '@/lib/store';
-import { C, PALETTE } from '@/lib/theme';
+import { C, PALETTE, themed } from '@/lib/theme';
 import type { TxnType } from '@/lib/types';
 
 export default function Categories() {
@@ -94,7 +94,7 @@ export default function Categories() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => ({
   editor: { padding: 20, gap: 12, backgroundColor: C.band },
   types: { flexDirection: 'row', gap: 8 },
   row: {
@@ -108,4 +108,4 @@ const styles = StyleSheet.create({
   },
   dot: { width: 16, height: 16, borderRadius: 8 },
   name: { fontSize: 17, color: C.text },
-});
+}));

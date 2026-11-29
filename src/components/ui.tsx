@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, TextInput, type TextInputProps, View } fro
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from '@/components/icon';
-import { C, PALETTE } from '@/lib/theme';
+import { C, PALETTE, themed } from '@/lib/theme';
 
 // `tabs` marks the four main screens, where the tab bar already sits above the phone's
 // back/home buttons. Every other screen leaves that space free itself.
@@ -52,6 +52,7 @@ export function Header({
   right,
   tint,
   big = false,
+  onTitlePress,
 }: {
   title: string;
   back?: boolean;
@@ -59,6 +60,8 @@ export function Header({
   right?: ReactNode;
   tint?: string;
   big?: boolean;
+  // Makes the title a button, shown with a small arrow (used to jump to another month).
+  onTitlePress?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const fg = tint ? C.white : C.text;
@@ -66,9 +69,20 @@ export function Header({
     <View style={[styles.header, { paddingTop: insets.top + 6, backgroundColor: tint ?? C.bg }]}>
       {back && <IconButton name="back" color={fg} label="Back" onPress={goBack} />}
       {left}
-      <Text numberOfLines={1} style={[big ? styles.headerBig : styles.headerTitle, { color: fg }]}>
-        {title}
-      </Text>
+      {onTitlePress ? (
+        <View style={styles.headerPress}>
+          <Pressable style={styles.headerPressInner} onPress={onTitlePress} hitSlop={8} accessibilityLabel="Choose month">
+            <Text numberOfLines={1} style={[styles.headerPressText, { color: fg }]}>
+              {title}
+            </Text>
+            <Icon name="down" size={18} color={fg} />
+          </Pressable>
+        </View>
+      ) : (
+        <Text numberOfLines={1} style={[big ? styles.headerBig : styles.headerTitle, { color: fg }]}>
+          {title}
+        </Text>
+      )}
       <View style={styles.headerRight}>{right}</View>
     </View>
   );
@@ -232,11 +246,14 @@ export function AddButtons({ accountId, date }: { accountId?: string; date?: str
   );
 }
 
-export const styles = StyleSheet.create({
+export const styles = themed(() => ({
   screen: { flex: 1 },
   iconButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingBottom: 8, gap: 4 },
   headerTitle: { flex: 1, fontSize: 20, fontWeight: '600', paddingHorizontal: 4 },
+  headerPress: { flex: 1, flexDirection: 'row' },
+  headerPressInner: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 4, minHeight: 40 },
+  headerPressText: { fontSize: 20, fontWeight: '600', flexShrink: 1 },
   // The big title never shrinks; on narrow phones the buttons beside it give way instead.
   headerBig: { flexGrow: 1, flexShrink: 0, fontSize: 30, fontWeight: '800', paddingHorizontal: 8 },
   headerRight: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
@@ -298,4 +315,4 @@ export const styles = StyleSheet.create({
     elevation: 3,
   },
   fabText: { color: C.white, fontSize: 16, fontWeight: '700' },
-});
+}));

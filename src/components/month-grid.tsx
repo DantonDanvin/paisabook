@@ -1,7 +1,7 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
 import { dayKey } from '@/lib/format';
-import { C } from '@/lib/theme';
+import { C, themed } from '@/lib/theme';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -71,7 +71,7 @@ export function MonthGrid({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => ({
   week: { flexDirection: 'row', paddingVertical: 6 },
   weekday: { width: `${100 / 7}%`, textAlign: 'center', color: C.muted, fontSize: 13 },
   grid: { flexDirection: 'row', flexWrap: 'wrap' },
@@ -83,4 +83,4 @@ const styles = StyleSheet.create({
   dayTextOn: { color: C.white, fontWeight: '700' },
   dots: { flexDirection: 'row', gap: 3, height: 5 },
   dot: { width: 5, height: 5, borderRadius: 3 },
-});
+}));

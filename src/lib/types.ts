@@ -31,7 +31,7 @@ export type Txn = {
   category_id: string | null;
   // The remark typed by the user. (The database column is still called memo.)
   memo: string;
-  // When the transaction starts counting. In the future = upcoming.
+  // The date and time of the transaction (may be in the future; it counts either way).
   occurs_at: string;
   done_at: string | null;
   created_at: string;

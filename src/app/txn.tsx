@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { DateModal } from '@/components/date-modal';
 import { Icon } from '@/components/icon';
@@ -9,7 +9,7 @@ import { Button, Chip, ConfirmButton, Header, IconButton, Screen, goBack } from 
 import { currencySymbol, dateLabel, dayKey, parseAmount, timeLabel } from '@/lib/format';
 import { OFFLINE_MESSAGE, isOnline } from '@/lib/online';
 import { put, remove, useNow, useProfileData, uuid } from '@/lib/store';
-import { C, PALETTE } from '@/lib/theme';
+import { C, PALETTE, themed } from '@/lib/theme';
 import type { TxnType } from '@/lib/types';
 
 // Add or edit one income or expense, in two steps:
@@ -48,7 +48,6 @@ export default function TxnForm() {
   const typeColor = type === 'income' ? C.income : C.expense;
   const options = categories.filter((c) => c.type === type);
   const category = options.find((c) => c.id === categoryId);
-  const upcoming = whenTouched && when.getTime() > now;
   const today = dayKey(when) === dayKey(new Date(now));
 
   const value = parseAmount(amount);
@@ -81,8 +80,7 @@ export default function TxnForm() {
       category_id: category?.id ?? null,
       memo: remark.trim(),
       occurs_at: occurs.toISOString(),
-      // Rescheduling to the future clears an earlier "Done".
-      done_at: occurs.getTime() > new Date().getTime() ? null : (existing?.done_at ?? null),
+      done_at: existing?.done_at ?? null,
       created_at: existing?.created_at ?? new Date().toISOString(),
     });
     goBack();
@@ -248,12 +246,6 @@ export default function TxnForm() {
               <Text style={[styles.nowText, !whenTouched && { color: C.white }]}>Now</Text>
             </Pressable>
           </View>
-          {upcoming && (
-            <Text style={styles.note}>
-              This is in the future. It will be counted automatically at that time, or earlier if you tap Done on
-              it.
-            </Text>
-          )}
 
           <Text style={styles.label}>Remark</Text>
           <TextInput
@@ -266,20 +258,6 @@ export default function TxnForm() {
 
           {warning !== '' && <Text style={styles.warning}>{warning}</Text>}
           <Button title={busy ? 'Checking connection…' : 'Save'} color={typeColor} onPress={save} disabled={!canSave} />
-          {existing && upcoming && (
-            <Button
-              title="Done — count it now"
-              outline
-              disabled={busy}
-              onPress={() =>
-                whenOnline(() => {
-                  const stamp = new Date().toISOString();
-                  put('transactions', { ...existing, occurs_at: stamp, done_at: stamp });
-                  goBack();
-                })
-              }
-            />
-          )}
           {existing && (
             <ConfirmButton
               title="Delete"
@@ -317,7 +295,7 @@ export default function TxnForm() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => ({
   flex: { flex: 1 },
   form: { padding: 16, gap: 10, paddingBottom: 40 },
   types: { flexDirection: 'row', backgroundColor: C.band, borderRadius: 10, overflow: 'hidden' },
@@ -371,5 +349,4 @@ const styles = StyleSheet.create({
   nowOn: { backgroundColor: C.accent },
   nowText: { fontSize: 16, fontWeight: '700', color: C.accent },
   warning: { fontSize: 14, color: C.white, backgroundColor: C.expense, padding: 10, borderRadius: 8, fontWeight: '600' },
-  note: { fontSize: 13, color: '#9A6B00', backgroundColor: C.pending, padding: 10, borderRadius: 8 },
-});
+}));

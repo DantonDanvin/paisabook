@@ -1,11 +1,11 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { ScrollView, StyleSheet, Text } from 'react-native';
+import { ScrollView, Text } from 'react-native';
 
 import { Button, ColorPicker, ConfirmButton, Field, Header, IconButton, Screen, goBack } from '@/components/ui';
 import { parseAmount } from '@/lib/format';
 import { put, remove, useProfileData, uuid } from '@/lib/store';
-import { C, PALETTE } from '@/lib/theme';
+import { C, PALETTE, themed } from '@/lib/theme';
 
 export default function AccountEdit() {
   const { id } = useLocalSearchParams<{ id?: string }>();
@@ -64,7 +64,7 @@ export default function AccountEdit() {
             title="Delete account and its transactions"
             onConfirm={() => {
               remove('accounts', existing.id);
-              router.replace('/');
+              goBack();
             }}
           />
         )}
@@ -73,7 +73,7 @@ export default function AccountEdit() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => ({
   form: { padding: 20, gap: 16 },
   label: { fontSize: 13, color: C.muted },
-});
+}));

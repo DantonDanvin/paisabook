@@ -4,7 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '@/components/icon';
 import { Button, ConfirmButton, Field, Header, IconButton, Screen, goBack } from '@/components/ui';
 import { createProfile, put, remove, setActiveProfile, useStore } from '@/lib/store';
-import { C } from '@/lib/theme';
+import { C, themed } from '@/lib/theme';
 
 // Each profile has its own accounts, transactions and categories.
 export default function Profiles() {
@@ -88,7 +88,7 @@ export default function Profiles() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => ({
   editor: { padding: 20, gap: 12, backgroundColor: C.band },
   row: {
     flexDirection: 'row',
@@ -103,4 +103,4 @@ const styles = StyleSheet.create({
   initial: { fontSize: 18, fontWeight: '700', color: C.text },
   name: { flex: 1, fontSize: 18, color: C.text },
   hint: { textAlign: 'center', color: C.muted, fontSize: 13, padding: 20 },
-});
+}));

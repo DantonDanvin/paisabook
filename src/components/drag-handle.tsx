@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { PanResponder, StyleSheet, View, type ViewStyle } from 'react-native';
+import { PanResponder, View, type ViewStyle } from 'react-native';
 
 import { Icon } from '@/components/icon';
-import { C } from '@/lib/theme';
+import { C, themed } from '@/lib/theme';
 
 type Callbacks = { onStart: () => void; onMove: (dy: number) => void; onEnd: (dy: number) => void };
 
@@ -40,6 +40,6 @@ export function DragHandle(props: Callbacks) {
 // On the web version this stops the page from scrolling while the grip is being dragged.
 const WEB_NO_SCROLL = { touchAction: 'none', userSelect: 'none', cursor: 'grab' } as unknown as ViewStyle;
 
-const styles = StyleSheet.create({
+const styles = themed(() => ({
   handle: { width: 44, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
-});
+}));

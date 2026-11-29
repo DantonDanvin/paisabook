@@ -1,5 +1,7 @@
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
+import { C } from '@/lib/theme';
+
 const PATHS = {
   plus: ['M12 5v14', 'M5 12h14'],
   minus: ['M5 12h14'],
@@ -23,12 +25,15 @@ const PATHS = {
   income: ['M17 7L7 17', 'M17 17H7V7'],
   expense: ['M7 17L17 7', 'M7 7h10v10'],
   drag: ['M4 8h16', 'M4 12h16', 'M4 16h16'],
+  down: ['M6 9l6 6 6-6'],
+  backup: ['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'M17 8l-5-5-5 5', 'M12 3v12'],
+  moon: ['M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z'],
   money: ['M12 1v22', 'M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6'],
 } as const;
 
 export type IconName = keyof typeof PATHS;
 
-export function Icon({ name, size = 24, color = '#4A3F37' }: { name: IconName; size?: number; color?: string }) {
+export function Icon({ name, size = 24, color = C.text }: { name: IconName; size?: number; color?: string }) {
   return (
     <Svg
       width={size}

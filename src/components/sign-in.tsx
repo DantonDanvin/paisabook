@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, Text, View } from 'react-native';
 
 import { Button, Field } from '@/components/ui';
 import { supabase } from '@/lib/supabase';
-import { C } from '@/lib/theme';
+import { C, themed } from '@/lib/theme';
 
 // Turns Supabase's technical errors into something a person can act on.
 function explain(message: string): string {
@@ -87,11 +87,11 @@ export function SignIn() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => ({
   wrap: { flex: 1, backgroundColor: C.bg, justifyContent: 'center', padding: 24 },
   box: { gap: 14, width: '100%', maxWidth: 420, alignSelf: 'center' },
   logo: { fontSize: 34, fontWeight: '800', color: C.accent, textAlign: 'center' },
   hint: { fontSize: 14, color: C.muted, textAlign: 'center', marginBottom: 8 },
   message: { fontSize: 14, color: C.expense },
   switch: { textAlign: 'center', color: C.accent, fontSize: 15, fontWeight: '600', paddingVertical: 8 },
-});
+}));

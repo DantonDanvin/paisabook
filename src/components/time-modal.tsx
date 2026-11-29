@@ -3,7 +3,7 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Line } from 'react-native-svg';
 
 import { Button } from '@/components/ui';
-import { C } from '@/lib/theme';
+import { C, themed } from '@/lib/theme';
 
 const SIZE = 264;
 const CENTER = SIZE / 2;
@@ -121,7 +121,7 @@ export function TimeModal({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => ({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: 16 },
   card: {
     backgroundColor: C.bg,
@@ -154,4 +154,4 @@ const styles = StyleSheet.create({
   fineText: { fontSize: 14, color: C.text },
   actions: { flexDirection: 'row', gap: 10, alignSelf: 'stretch' },
   action: { flex: 1 },
-});
+}));

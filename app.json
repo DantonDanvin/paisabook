@@ -8,7 +8,7 @@
     "scheme": "paisabook",
     "userInterfaceStyle": "light",
     "ios": {
-      "icon": "./assets/expo.icon",
+      "icon": "./assets/images/icon.png",
       "bundleIdentifier": "com.manthan.paisabook"
     },
     "android": {
@@ -33,7 +33,7 @@
         {
           "backgroundColor": "#0F7B5F",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "imageWidth": 140
         }
       ],
       "expo-sqlite",

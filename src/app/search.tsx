@@ -1,15 +1,14 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { FlatList, StyleSheet, TextInput } from 'react-native';
+import { FlatList, TextInput } from 'react-native';
 
 import { TxnRow } from '@/components/txn-row';
 import { Empty, Header, Screen } from '@/components/ui';
-import { useNow, useProfileData } from '@/lib/store';
-import { C } from '@/lib/theme';
+import { useProfileData } from '@/lib/store';
+import { C, themed } from '@/lib/theme';
 
 export default function Search() {
   const { txns, categories, accounts, currency } = useProfileData();
-  const now = useNow();
   const [text, setText] = useState('');
   const q = text.trim().toLowerCase();
 
@@ -43,7 +42,6 @@ export default function Search() {
             txn={t}
             category={categories.find((c) => c.id === t.category_id)}
             currency={currency}
-            now={now}
             accountName={accounts.find((a) => a.id === t.account_id)?.name}
             onPress={() => router.push({ pathname: '/txn', params: { id: t.id } })}
           />
@@ -53,7 +51,7 @@ export default function Search() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => ({
   input: {
     marginHorizontal: 16,
     marginBottom: 8,
@@ -65,4 +63,4 @@ const styles = StyleSheet.create({
     fontSize: 17,
     color: C.text,
   },
-});
+}));

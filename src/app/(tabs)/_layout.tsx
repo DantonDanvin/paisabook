@@ -19,7 +19,14 @@ export default function TabLayout() {
         tabBarActiveTintColor: C.text,
         tabBarInactiveTintColor: C.faint,
         tabBarLabelStyle: { fontSize: 12 },
-        tabBarStyle: { height: 66 + insets.bottom, paddingTop: 4, paddingBottom: 4 + insets.bottom },
+        tabBarStyle: {
+          height: 66 + insets.bottom,
+          paddingTop: 4,
+          paddingBottom: 4 + insets.bottom,
+          backgroundColor: C.bg,
+          borderTopColor: C.line,
+        },
+        sceneStyle: { backgroundColor: C.bg },
       }}>
       <Tabs.Screen name="index" options={{ title: 'Accounts', tabBarIcon: icon('card') }} />
       <Tabs.Screen name="chart" options={{ title: 'Chart', tabBarIcon: icon('chart') }} />

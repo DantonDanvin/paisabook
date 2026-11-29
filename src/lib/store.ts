@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
 import { supabase } from './supabase';
+import { type ThemeName, applyTheme } from './theme';
 import type { Account, Category, Data, Profile, Table, Txn, TxnType } from './types';
 
 // One in-memory copy of everything, mirrored to the phone's storage so the app opens instantly
@@ -19,7 +20,21 @@ export type State = {
   syncing: boolean;
   lastSync: number | null;
   syncError: string | null;
-  // Current time. Kept here so every screen agrees on which transactions have happened yet.
+  // Time stamp (from the server) of the newest change this phone has downloaded. The next
+  // sync asks only for what changed after it.
+  cursor: string | null;
+  // When, on this phone's clock, the cursor last moved.
+  cursorAt: number | null;
+  // False for a minute after the cursor moves: during that time syncs look a little further
+  // back, in case another change was being saved at the same moment and arrived late.
+  settled: boolean;
+  // When everything was last downloaded in full, as a safety net.
+  lastFull: number | null;
+  // True when the database has not had its "faster sync" update, so every sync downloads all.
+  slowSync: boolean;
+  // Light or dark colors, remembered on this phone only.
+  theme: ThemeName;
+  // Current time, so that labels such as "Today" stay right while the app is left open.
   now: number;
 };
 
@@ -45,6 +60,12 @@ let state: State = {
   syncing: false,
   lastSync: null,
   syncError: null,
+  cursor: null,
+  cursorAt: null,
+  settled: false,
+  lastFull: null,
+  slowSync: false,
+  theme: 'light',
   now: Date.now(),
 };
 
@@ -96,9 +117,31 @@ function save() {
     if (!state.userId) return;
     kvSet(
       `pb:cache:${state.userId}`,
-      JSON.stringify({ data: state.data, outbox: state.outbox, activeProfileId: state.activeProfileId })
+      JSON.stringify({
+        data: state.data,
+        outbox: state.outbox,
+        activeProfileId: state.activeProfileId,
+        cursor: state.cursor,
+        cursorAt: state.cursorAt,
+        settled: state.settled,
+        lastFull: state.lastFull,
+      })
     );
   }, 250);
+}
+
+// ---- theme ----------------------------------------------------------------------------------
+
+export function setTheme(theme: ThemeName) {
+  applyTheme(theme);
+  kvSet('pb:theme', theme);
+  set({ theme });
+}
+
+// Runs once when the app starts, before the first screen is drawn.
+if (kvGet('pb:theme') === 'dark') {
+  applyTheme('dark');
+  state = { ...state, theme: 'dark' };
 }
 
 // ---- ids -------------------------------------------------------------------------------------
@@ -164,61 +207,231 @@ function scheduleSync(ms: number) {
 }
 
 class RetryLater extends Error {}
+// The database is missing a table or column this version of the app uses.
+class NeedsSetup extends Error {}
 
-async function send(op: Op) {
-  const res =
-    op.kind === 'upsert'
-      ? await supabase.from(op.table).upsert(op.row)
-      : await supabase.from(op.table).delete().eq('id', op.id);
-  if (!res.error) return;
-  const s = res.status;
-  // No connection, expired login or a server hiccup: keep the change and try again later.
-  if (!s || s === 401 || s === 408 || s === 429 || s >= 500) throw new RetryLater(res.error.message);
-  // The server refused this change for good; drop it so the queue doesn't get stuck.
-  set({ syncError: `A change could not be saved: ${res.error.message}` });
+const SETUP_CODES = ['42703', '42P01', 'PGRST204', 'PGRST205'];
+const SETUP_MESSAGE =
+  'The database needs an update before this version of the app can sync. In Supabase, open SQL Editor and run supabase/schema.sql again.';
+
+// Sorts a failed request into: try again later, database not updated, or a real refusal.
+function failure(error: { message: string; code?: string }, status: number): Error {
+  if (SETUP_CODES.includes(error.code ?? '')) return new NeedsSetup(error.message);
+  if (!status || status === 401 || status === 408 || status === 429 || status >= 500) return new RetryLater(error.message);
+  return new Error(error.message);
 }
 
-async function fetchAll(table: Table): Promise<{ id: string }[]> {
-  const rows: { id: string }[] = [];
+// Only the columns the database knows are sent; rows kept on the phone can carry extras.
+function clean(table: Table, row: { id: string }): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const column of COLUMNS[table].split(',')) {
+    const value = (row as Record<string, unknown>)[column];
+    if (value !== undefined) out[column] = value;
+  }
+  return out;
+}
+
+// Sends the change at the front of the queue and returns how many queued changes it covered.
+// New or edited rows of one table go together in a single request, which keeps big jobs
+// (such as restoring a backup) fast.
+async function sendNext(): Promise<number> {
+  const first = state.outbox[0];
+  if (first.kind === 'delete') {
+    const res = await supabase.from(first.table).delete().eq('id', first.id);
+    if (res.error) refuse(res.error, res.status);
+    return 1;
+  }
+  // Rows must have the same set of columns to share a request.
+  const shape = (row: Record<string, unknown>) => Object.keys(row).join();
+  const rows = new Map<string, Record<string, unknown>>();
+  const wanted = shape(clean(first.table, first.row));
+  let count = 0;
+  for (const op of state.outbox.slice(0, 200)) {
+    if (op.kind !== 'upsert' || op.table !== first.table) break;
+    const row = clean(op.table, op.row);
+    if (shape(row) !== wanted) break;
+    // A row changed twice in a row is sent once, in its latest form.
+    rows.set(op.row.id, row);
+    count++;
+  }
+  const res = await supabase.from(first.table).upsert([...rows.values()]);
+  if (!res.error) return count;
+  const problem = failure(res.error, res.status);
+  if (problem instanceof RetryLater || problem instanceof NeedsSetup) throw problem;
+  if (count === 1) {
+    refuse(res.error, res.status);
+    return 1;
+  }
+  // One bad row must not sink the others: send the first alone and carry on from there.
+  const single = await supabase.from(first.table).upsert(clean(first.table, first.row));
+  if (single.error) refuse(single.error, single.status);
+  return 1;
+}
+
+// Decides what to do with a change the server did not accept.
+function refuse(error: { message: string; code?: string }, status: number) {
+  const problem = failure(error, status);
+  // No connection, expired login, or a database that still needs its update: keep the change.
+  if (problem instanceof RetryLater || problem instanceof NeedsSetup) throw problem;
+  // The server refused this change for good; drop it so the queue doesn't get stuck.
+  set({ syncError: `A change could not be saved: ${error.message}` });
+}
+
+type Stamped = { id: string; updated_at?: string };
+type Deletion = { table_name: string; row_id: string; deleted_at: string };
+
+// Reads every matching row, a thousand at a time.
+async function fetchPages<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string; code?: string } | null; status: number }>): Promise<T[]> {
+  const rows: T[] = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabase
-      .from(table)
-      .select(COLUMNS[table])
-      .order('created_at')
-      .order('id')
-      .range(from, from + 999);
-    if (error) throw new RetryLater(error.message);
-    rows.push(...(data as unknown as { id: string }[]));
-    if (!data || data.length < 1000) return rows;
+    const { data, error, status } = await page(from, from + 999);
+    if (error) throw failure(error, status);
+    const batch = (data ?? []) as T[];
+    rows.push(...batch);
+    if (batch.length < 1000) return rows;
   }
 }
 
-export async function sync() {
-  if (state.syncing || state.auth !== 'in') return;
+// Rows of one table. With `since`, only those added or changed after that moment.
+function fetchRows(table: Table, since: string | null, stamped: boolean): Promise<Stamped[]> {
+  return fetchPages<Stamped>((from, to) => {
+    let query = supabase.from(table).select(stamped ? `${COLUMNS[table]},updated_at` : COLUMNS[table]);
+    if (since) query = query.gt('updated_at', since);
+    return query.order('created_at').order('id').range(from, to);
+  });
+}
+
+function normalize(tables: Stamped[][]): Data {
+  const [profiles, accounts, categories, transactions] = tables;
+  return {
+    profiles,
+    accounts: (accounts as Account[]).map((a) => ({ ...a, start_balance: Number(a.start_balance) })),
+    categories,
+    transactions: (transactions as Txn[]).map((t) => ({ ...t, amount: Number(t.amount) })),
+  } as Data;
+}
+
+const time = (stamp: string | null | undefined) => (stamp ? Date.parse(stamp) : 0);
+
+// The later of two server time stamps. They can differ by less than a millisecond, which
+// Date cannot tell apart, so equal milliseconds are settled by comparing the text.
+function later(a: string | null, b: string | null | undefined): string | null {
+  if (!b) return a;
+  if (!a) return b;
+  const ta = time(a);
+  const tb = time(b);
+  return tb > ta || (tb === ta && b > a) ? b : a;
+}
+
+const OVERLAP = 60 * 1000;
+const FULL_EVERY = 24 * 60 * 60 * 1000;
+
+type Pulled = Pick<State, 'data' | 'cursor' | 'cursorAt' | 'settled' | 'lastFull' | 'slowSync'>;
+
+// Brings this phone up to date. Normally downloads only what changed since the last sync;
+// `full` (and the first sync, and once a day) downloads everything.
+async function pull(full: boolean): Promise<Pulled> {
+  // A full sync also re-checks whether the database has had its update in the meantime.
+  if (!state.slowSync || full) {
+    try {
+      return await pullChanges(full || state.cursor == null);
+    } catch (e) {
+      // The database has no "faster sync" update yet: fall back to downloading everything.
+      if (!(e instanceof NeedsSetup)) throw e;
+    }
+  }
+  const data = normalize(await Promise.all(TABLES.map((t) => fetchRows(t, null, false))));
+  return { data, cursor: null, cursorAt: null, settled: false, lastFull: Date.now(), slowSync: true };
+}
+
+async function pullChanges(full: boolean): Promise<Pulled> {
+  // Normally: everything after the cursor. For a minute after the cursor moved: from one
+  // minute before it, so a change that was still being saved at that moment is not missed.
+  // Reading a change twice does no harm.
+  const since = full
+    ? null
+    : state.settled
+      ? state.cursor
+      : new Date(time(state.cursor) - OVERLAP).toISOString();
+  const deletionsQuery = fetchPages<Deletion>((from, to) => {
+    let query = supabase.from('deletions').select('table_name,row_id,deleted_at');
+    // A full download needs no deletion notes; one row is read just to check the table exists.
+    query = since ? query.gt('deleted_at', since) : query.limit(1);
+    return query.order('id').range(from, since ? to : 0);
+  });
+  const [deletions, ...tables] = await Promise.all([deletionsQuery, ...TABLES.map((t) => fetchRows(t, since, true))]);
+  const fresh = normalize(tables as Stamped[][]);
+
+  let cursor = state.cursor;
+  for (const rows of tables as Stamped[][]) for (const row of rows) cursor = later(cursor, row.updated_at);
+  for (const d of deletions as Deletion[]) cursor = later(cursor, d.deleted_at);
+  const now = Date.now();
+  const moved = cursor !== state.cursor;
+  const position = {
+    cursor,
+    cursorAt: moved ? now : state.cursorAt,
+    // Settled once a look-back sync has run a full minute after the cursor last moved.
+    settled: !moved && (state.settled || (since != null && now - (state.cursorAt ?? now) >= OVERLAP)),
+  };
+
+  if (since == null) return { data: fresh, ...position, lastFull: now, slowSync: false };
+
+  // Lay the changed rows over what this phone already has.
+  let data = state.data;
+  for (const table of TABLES) {
+    const changed = fresh[table] as Stamped[];
+    if (changed.length === 0) continue;
+    const byId = new Map((data[table] as Stamped[]).map((r) => [r.id, r]));
+    for (const row of changed) byId.set(row.id, row);
+    data = { ...data, [table]: [...byId.values()] };
+  }
+  // Then remove what was deleted elsewhere, unless the row was brought back afterwards
+  // (for example by restoring a backup).
+  for (const d of deletions as Deletion[]) {
+    const table = d.table_name as Table;
+    if (!TABLES.includes(table)) continue;
+    const row = (data[table] as Stamped[]).find((r) => r.id === d.row_id);
+    if (row && time(row.updated_at) <= time(d.deleted_at)) data = applyOp(data, { table, kind: 'delete', id: d.row_id });
+  }
+  return { data, ...position, lastFull: state.lastFull, slowSync: false };
+}
+
+// Resolves when a sync has finished, including one that was already running.
+// `full` downloads everything again instead of only the latest changes.
+export async function sync(options: { full?: boolean } = {}) {
+  if (state.auth !== 'in') return;
+  if (state.syncing) {
+    await new Promise<void>((resolve) => {
+      const stop = subscribe(() => {
+        if (!state.syncing) {
+          stop();
+          resolve();
+        }
+      });
+    });
+    return;
+  }
   const userId = state.userId;
   set({ syncing: true });
   try {
     while (state.outbox.length > 0) {
-      await send(state.outbox[0]);
-      set({ outbox: state.outbox.slice(1) });
+      const sent = await sendNext();
+      set({ outbox: state.outbox.slice(sent) });
       save();
     }
-    const [profiles, accounts, categories, transactions] = await Promise.all(TABLES.map(fetchAll));
+    const due = state.lastFull == null || Date.now() - state.lastFull > FULL_EVERY;
+    const pulled = await pull(Boolean(options.full) || due);
     if (state.userId !== userId) return;
-    let data = {
-      profiles,
-      accounts: (accounts as Account[]).map((a) => ({ ...a, start_balance: Number(a.start_balance) })),
-      categories,
-      transactions: (transactions as Txn[]).map((t) => ({ ...t, amount: Number(t.amount) })),
-    } as Data;
+    let data = pulled.data;
     // Changes made while we were downloading are still queued; keep them visible.
     for (const op of state.outbox) data = applyOp(data, op);
-    set({ data, lastSync: Date.now(), syncError: null });
+    set({ ...pulled, data, lastSync: Date.now(), syncError: null });
     ensureProfile();
     save();
   } catch (e) {
-    if (e instanceof RetryLater) set({ syncError: 'Offline. Changes are saved on this phone and will sync later.' });
-    else set({ syncError: String((e as Error)?.message ?? e) });
+    if (e instanceof NeedsSetup) set({ syncError: SETUP_MESSAGE });
+    else if (e instanceof RetryLater) set({ syncError: 'Could not reach the server. Check the internet connection.' });
+    else set({ syncError: `Sync failed: ${String((e as Error)?.message ?? e)}` });
   } finally {
     set({ syncing: false });
     if (state.outbox.length > 0) scheduleSync(state.syncError ? 15000 : 0);
@@ -277,13 +490,7 @@ function ensureProfile() {
   }
 }
 
-// ---- transactions ----------------------------------------------------------------------------
-
-// Counts an upcoming transaction right now instead of waiting for its time.
-export function markDone(txn: Txn) {
-  const now = new Date().toISOString();
-  put('transactions', { ...txn, occurs_at: now, done_at: now });
-}
+// ---- accounts ----------------------------------------------------------------------------------
 
 // Saves a new order for the accounts list. `ids` is every account of the profile, top to bottom.
 export function reorderAccounts(ids: string[]) {
@@ -298,11 +505,54 @@ export function reorderAccounts(ids: string[]) {
   if (ops.length > 0) enqueue(ops);
 }
 
+// ---- backup ---------------------------------------------------------------------------------
+
+export type Backup = { app: 'PaisaBook'; kind: 'backup'; version: 1; created_at: string; email: string | null; data: Data };
+
+// Everything of this login (all profiles), as one object that can be saved to a file.
+export function makeBackup(): Backup {
+  return {
+    app: 'PaisaBook',
+    kind: 'backup',
+    version: 1,
+    created_at: new Date().toISOString(),
+    email: state.email,
+    data: state.data,
+  };
+}
+
+// Checks that a file's contents really are a PaisaBook backup. Returns null when they are not.
+export function readBackup(text: string): Backup | null {
+  try {
+    const b = JSON.parse(text) as Backup;
+    const ok =
+      b?.app === 'PaisaBook' &&
+      b.kind === 'backup' &&
+      TABLES.every((t) => Array.isArray(b.data?.[t]) && b.data[t].every((r) => typeof r?.id === 'string'));
+    return ok ? b : null;
+  } catch {
+    return null;
+  }
+}
+
+// Puts back everything in the backup. Entries that still exist are returned to how they were
+// in the backup; entries made after the backup are left alone. Nothing is deleted.
+export function restoreBackup(backup: Backup): number {
+  const ops: Op[] = [];
+  for (const table of TABLES) {
+    for (const row of backup.data[table] as { id: string }[]) {
+      ops.push({ table, kind: 'upsert', row: clean(table, row) as { id: string } });
+    }
+  }
+  if (ops.length > 0) enqueue(ops);
+  return ops.length;
+}
+
 // ---- auth ------------------------------------------------------------------------------------
 
 function signedIn(userId: string, email: string | null) {
   if (state.userId === userId && state.auth === 'in') return;
-  let cached: Partial<Pick<State, 'data' | 'outbox' | 'activeProfileId'>> = {};
+  let cached: Partial<Pick<State, 'data' | 'outbox' | 'activeProfileId' | 'cursor' | 'cursorAt' | 'settled' | 'lastFull'>> = {};
   try {
     cached = JSON.parse(kvGet(`pb:cache:${userId}`) ?? '{}');
   } catch {
@@ -315,6 +565,11 @@ function signedIn(userId: string, email: string | null) {
     data: { ...EMPTY, ...cached.data },
     outbox: cached.outbox ?? [],
     activeProfileId: cached.activeProfileId ?? null,
+    // Older versions of the app stored the cursor as a number; start afresh from those.
+    cursor: typeof cached.cursor === 'string' ? cached.cursor : null,
+    cursorAt: cached.cursorAt ?? null,
+    settled: cached.settled ?? false,
+    lastFull: cached.lastFull ?? null,
     lastSync: null,
     syncError: null,
   });
@@ -322,7 +577,7 @@ function signedIn(userId: string, email: string | null) {
 }
 
 function signedOut() {
-  set({ auth: 'out', userId: null, email: null, data: EMPTY, outbox: [], activeProfileId: null });
+  set({ auth: 'out', userId: null, email: null, data: EMPTY, outbox: [], activeProfileId: null, cursor: null, cursorAt: null, settled: false, lastFull: null });
 }
 
 let started = false;
@@ -358,7 +613,6 @@ export function startStore() {
   setInterval(() => {
     if (AppState.currentState === 'active') void sync();
   }, 60000);
-  // Moves the clock forward so upcoming transactions start counting on their own.
   setInterval(() => {
     if (AppState.currentState === 'active') set({ now: Date.now() });
   }, 15000);
@@ -412,10 +666,6 @@ export function useProfileData(): ProfileData {
 // Current time, refreshed every few seconds and after every change.
 export function useNow(): number {
   return useStore().now;
-}
-
-export function isDone(t: Txn, now: number): boolean {
-  return new Date(t.occurs_at).getTime() <= now;
 }
 
 export function signed(t: Txn): number {

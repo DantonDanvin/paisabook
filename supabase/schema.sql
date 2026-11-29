@@ -85,3 +85,71 @@ begin
     execute format('revoke all on public.%I from anon', t);
   end loop;
 end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- Faster sync (added later). Lets each phone download only what changed since its last sync,
+-- instead of everything every time.
+--   updated_at  : set by the database whenever a row is added or changed.
+--   deletions   : a note of every deleted row, so other phones learn to remove it too.
+-- ---------------------------------------------------------------------------------------------
+
+create or replace function public.touch_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end $$;
+
+create table if not exists public.deletions (
+  id bigint generated always as identity primary key,
+  user_id uuid not null,
+  table_name text not null,
+  row_id uuid not null,
+  deleted_at timestamptz not null default now()
+);
+create index if not exists deletions_user_idx on public.deletions (user_id, deleted_at);
+
+-- Runs with the database owner's rights so it can write the note whoever deletes the row.
+create or replace function public.log_deletion()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.deletions (user_id, table_name, row_id) values (old.user_id, tg_table_name, old.id);
+  return old;
+end $$;
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['profiles', 'accounts', 'categories', 'transactions']
+  loop
+    execute format('alter table public.%I add column if not exists updated_at timestamptz not null default now()', t);
+    execute format('create index if not exists %I on public.%I (user_id, updated_at)', t || '_updated_idx', t);
+    execute format('drop trigger if exists touch_updated_at on public.%I', t);
+    execute format(
+      'create trigger touch_updated_at before insert or update on public.%I
+         for each row execute function public.touch_updated_at()',
+      t
+    );
+    execute format('drop trigger if exists log_deletion on public.%I', t);
+    execute format(
+      'create trigger log_deletion after delete on public.%I
+         for each row execute function public.log_deletion()',
+      t
+    );
+  end loop;
+end $$;
+
+-- People can read their own deletion notes; only the trigger above writes them.
+alter table public.deletions enable row level security;
+drop policy if exists "own rows" on public.deletions;
+create policy "own rows" on public.deletions for select to authenticated
+  using (user_id = (select auth.uid()));
+revoke all on public.deletions from anon, authenticated;
+grant select on public.deletions to authenticated;
