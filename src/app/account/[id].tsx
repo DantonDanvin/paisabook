@@ -6,19 +6,16 @@ import { Icon } from '@/components/icon';
 import { MonthModal } from '@/components/month-picker';
 import { TxnRow } from '@/components/txn-row';
 import { AddButtons, Empty, Header, IconButton, Screen } from '@/components/ui';
-import { exportPdf } from '@/lib/export';
-import { dateLabel, dayKey, money, monthLabel, sum, timeLabel } from '@/lib/format';
-import { statementHtml } from '@/lib/report';
+import { money, monthLabel, sum } from '@/lib/format';
 import { signed, useProfileData } from '@/lib/store';
 import { C, themed } from '@/lib/theme';
 
 export default function AccountDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { profile, accounts, txns, categories, currency } = useProfileData();
+  const { accounts, txns, categories, currency } = useProfileData();
   // null = all time, otherwise the one month being shown.
   const [month, setMonth] = useState<{ y: number; m: number } | null>(null);
   const [picking, setPicking] = useState(false);
-  const [note, setNote] = useState('');
   const account = accounts.find((a) => a.id === id);
 
   if (!account) {
@@ -56,38 +53,6 @@ export default function AccountDetail() {
     setMonth({ y: d.getFullYear(), m: d.getMonth() });
   };
 
-  const statement = async () => {
-    setNote('');
-    try {
-      const html = statementHtml({
-        account: account.name,
-        profile: profile?.name ?? '',
-        period,
-        currency,
-        opening,
-        closing,
-        income,
-        expense,
-        lines: [...rows].reverse().map((t) => {
-          const when = new Date(t.occurs_at);
-          return {
-            date: dateLabel(when),
-            time: timeLabel(when),
-            category: categories.find((c) => c.id === t.category_id)?.name ?? '',
-            remark: t.memo,
-            income: t.type === 'income' ? t.amount : 0,
-            expense: t.type === 'expense' ? t.amount : 0,
-            balance: running.get(t.id) ?? 0,
-          };
-        }),
-      });
-      const name = account.name.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'account';
-      await exportPdf(`statement-${name}-${month ? `${month.y}-${String(month.m + 1).padStart(2, '0')}` : dayKey(new Date())}.pdf`, html);
-    } catch (e) {
-      setNote(`Statement failed: ${(e as Error).message}`);
-    }
-  };
-
   const today = new Date();
 
   return (
@@ -96,7 +61,6 @@ export default function AccountDetail() {
         back
         tint={account.color}
         title={account.name}
-        right={<IconButton name="export" color={C.white} label="Statement PDF" onPress={() => void statement()} />}
       />
       <View style={[styles.stats, { backgroundColor: account.color }]}>
         <Stat label="Income" value={money(income, currency)} />
@@ -118,7 +82,6 @@ export default function AccountDetail() {
           </Pressable>
         )}
       </View>
-      {note !== '' && <Text style={styles.note}>{note}</Text>}
 
       <FlatList
         data={rows}
@@ -192,7 +155,6 @@ const styles = themed(() => ({
     backgroundColor: C.bg,
   },
   allText: { fontSize: 14, color: C.accent, fontWeight: '600' },
-  note: { paddingHorizontal: 20, paddingVertical: 8, color: C.expense, fontSize: 13 },
   list: { paddingBottom: 90 },
   start: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 16 },
   startText: { fontSize: 16, color: C.muted },

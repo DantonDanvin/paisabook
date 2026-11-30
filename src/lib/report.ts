@@ -225,3 +225,64 @@ export function statementHtml(st: Statement): string {
     </table>
   </body></html>`;
 }
+
+// Works out one account's statement for a period from the profile's data.
+export function buildStatement(data: ProfileData, accountId: string, period: Period): Statement | null {
+  const account = data.accounts.find((a) => a.id === accountId);
+  if (!account) return null;
+  const signedAmount = (t: { type: string; amount: number }) => (t.type === 'income' ? t.amount : -t.amount);
+  // Oldest first.
+  const all = data.txns.filter((t) => t.account_id === accountId).reverse();
+  const at = (occurs: string) => new Date(occurs).getTime();
+  const opening = sum([account.start_balance, ...all.filter((t) => at(t.occurs_at) < period.from).map(signedAmount)]);
+  let cents = Math.round(opening * 100);
+  const lines = all
+    .filter((t) => at(t.occurs_at) >= period.from && at(t.occurs_at) < period.to)
+    .map((t) => {
+      const when = new Date(t.occurs_at);
+      cents += Math.round(signedAmount(t) * 100);
+      return {
+        date: dateLabel(when),
+        time: timeLabel(when),
+        category: data.categories.find((c) => c.id === t.category_id)?.name ?? '',
+        remark: t.memo,
+        income: t.type === 'income' ? t.amount : 0,
+        expense: t.type === 'expense' ? t.amount : 0,
+        balance: cents / 100,
+      };
+    });
+  const income = sum(lines.map((l) => l.income));
+  const expense = sum(lines.map((l) => l.expense));
+  return {
+    account: account.name,
+    profile: data.profile?.name ?? '',
+    period: period.label,
+    currency: data.currency,
+    opening,
+    closing: sum([opening, income, -expense]),
+    income,
+    expense,
+    lines,
+  };
+}
+
+// The same statement as a spreadsheet file.
+export function statementCsv(st: Statement): string {
+  const lines: string[][] = [
+    ['PaisaBook', 'Account statement'],
+    ['Account', st.account],
+    ['Profile', st.profile],
+    ['Period', st.period],
+    [],
+    ['Opening balance', st.opening.toFixed(2)],
+    ['Total income', st.income.toFixed(2)],
+    ['Total expense', st.expense.toFixed(2)],
+    ['Closing balance', st.closing.toFixed(2)],
+    [],
+    ['Date', 'Time', 'Category', 'Remark', 'Income', 'Expense', 'Balance'],
+    ['', '', '', 'Opening balance', '', '', st.opening.toFixed(2)],
+    ...st.lines.map((l) => [l.date, l.time, l.category, l.remark, amount(l.income), amount(l.expense), l.balance.toFixed(2)]),
+    ['', '', '', 'Closing balance', st.income.toFixed(2), st.expense.toFixed(2), st.closing.toFixed(2)],
+  ];
+  return '﻿' + lines.map((l) => l.map(csvCell).join(',')).join('\r\n');
+}
